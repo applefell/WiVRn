@@ -240,7 +240,7 @@ public:
 		}
 
 #if WIVRN_USE_VULKAN_ENCODE
-		if (config.name.empty() or config.name == encoder_vulkan)
+		if ((not nvidia and config.name.empty()) or config.name == encoder_vulkan)
 		{
 			for (auto codec: codecs)
 			{
@@ -260,6 +260,20 @@ public:
 			{
 				if (check_nvenc(codec))
 					return {encoder_nvenc, codec};
+			}
+		}
+#endif
+
+#if WIVRN_USE_VULKAN_ENCODE
+		if (nvidia and config.name.empty())
+		{
+			for (auto codec: codecs)
+			{
+				if (codec == video_codec::av1 and codecs.size() > 1)
+					continue;
+
+				if (has_vk(codec))
+					return {encoder_vulkan, codec};
 			}
 		}
 #endif

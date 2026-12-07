@@ -60,6 +60,12 @@ private:
 	uint64_t bitrate;
 	int bytesPerPixel = 1;
 
+	NV_ENC_MULTI_PASS multi_pass = NV_ENC_TWO_PASS_FULL_RESOLUTION;
+	bool enable_aq = true;
+	uint32_t aq_strength = 0;
+	bool enable_temporal_aq = false;
+	float vbv_frames = 2.0f;
+
 	NV_ENC_RC_PARAMS get_rc_params(uint64_t bitrate, float framerate);
 	void set_init_params_fps(float framerate);
 

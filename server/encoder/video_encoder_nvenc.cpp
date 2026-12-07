@@ -34,7 +34,9 @@ bool operator==(const GUID & l, const GUID & r)
 }
 
 #include <algorithm>
+#include <charconv>
 #include <stdexcept>
+#include <string_view>
 
 #define NVENC_CHECK_NOENCODER(x)                                          \
 	do                                                                \
@@ -132,16 +134,84 @@ static void check_profile_guid_supported(std::shared_ptr<video_encoder_nvenc_sha
 	}
 }
 
+static GUID parse_preset(const std::map<std::string, std::string> & options)
+{
+	auto it = options.find("preset");
+	if (it == options.end())
+		return NV_ENC_PRESET_P5_GUID;
+	const std::string_view v = it->second;
+	if (v == "p1")
+		return NV_ENC_PRESET_P1_GUID;
+	if (v == "p2")
+		return NV_ENC_PRESET_P2_GUID;
+	if (v == "p3")
+		return NV_ENC_PRESET_P3_GUID;
+	if (v == "p4")
+		return NV_ENC_PRESET_P4_GUID;
+	if (v == "p5")
+		return NV_ENC_PRESET_P5_GUID;
+	if (v == "p6")
+		return NV_ENC_PRESET_P6_GUID;
+	if (v == "p7")
+		return NV_ENC_PRESET_P7_GUID;
+	U_LOG_W("nvenc: unknown preset '%s', using p5", it->second.c_str());
+	return NV_ENC_PRESET_P5_GUID;
+}
+
+static NV_ENC_MULTI_PASS parse_multipass(const std::map<std::string, std::string> & options)
+{
+	auto it = options.find("multipass");
+	if (it == options.end())
+		return NV_ENC_TWO_PASS_FULL_RESOLUTION;
+	const std::string_view v = it->second;
+	if (v == "disabled" || v == "off" || v == "0")
+		return NV_ENC_MULTI_PASS_DISABLED;
+	if (v == "quarter")
+		return NV_ENC_TWO_PASS_QUARTER_RESOLUTION;
+	if (v == "full")
+		return NV_ENC_TWO_PASS_FULL_RESOLUTION;
+	U_LOG_W("nvenc: unknown multipass '%s', using full", it->second.c_str());
+	return NV_ENC_TWO_PASS_FULL_RESOLUTION;
+}
+
+static bool parse_bool_option(const std::map<std::string, std::string> & options, const char * key, bool fallback)
+{
+	auto it = options.find(key);
+	if (it == options.end())
+		return fallback;
+	return it->second == "1" || it->second == "true" || it->second == "on";
+}
+
+template <typename T>
+static T parse_num_option(const std::map<std::string, std::string> & options, const char * key, T fallback, T min_val, T max_val)
+{
+	auto it = options.find(key);
+	if (it == options.end())
+		return fallback;
+	T val{};
+	const auto * begin = it->second.data();
+	const auto * end = begin + it->second.size();
+	auto [ptr, ec] = std::from_chars(begin, end, val);
+	if (ec == std::errc() && ptr == end)
+		return std::clamp(val, min_val, max_val);
+	U_LOG_W("nvenc: invalid value '%s' for option '%s'", it->second.c_str(), key);
+	return fallback;
+}
+
 NV_ENC_RC_PARAMS video_encoder_nvenc::get_rc_params(uint64_t bitrate, float framerate)
 {
 	return {
 	        .rateControlMode = NV_ENC_PARAMS_RC_CBR,
 	        .averageBitRate = static_cast<uint32_t>(bitrate),
-	        .vbvBufferSize = static_cast<uint32_t>(bitrate / framerate * 2.0f),
+	        .vbvBufferSize = static_cast<uint32_t>(bitrate / framerate * vbv_frames),
 	        .vbvInitialDelay = static_cast<uint32_t>(bitrate / framerate),
+	        .enableAQ = enable_aq ? 1u : 0u,
 	        .enableLookahead = 0,
+	        .enableTemporalAQ = enable_temporal_aq ? 1u : 0u,
+	        .enableNonRefP = 1,
+	        .aqStrength = aq_strength,
 	        .lowDelayKeyFrameScale = 1,
-	        .multiPass = NV_ENC_TWO_PASS_QUARTER_RESOLUTION};
+	        .multiPass = multi_pass};
 }
 
 void video_encoder_nvenc::set_init_params_fps(float framerate)
@@ -201,7 +271,7 @@ video_encoder_nvenc::video_encoder_nvenc(
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-	GUID presetGUID = NV_ENC_PRESET_P4_GUID;
+	GUID presetGUID = parse_preset(settings.options);
 	check_preset_guid_supported(shared_state, session_handle, encodeGUID, presetGUID);
 
 	NV_ENC_TUNING_INFO tuningInfo = NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY;
@@ -215,11 +285,25 @@ video_encoder_nvenc::video_encoder_nvenc(
 
 	config = preset_config.presetCfg;
 
+	multi_pass = parse_multipass(settings.options);
+	enable_aq = parse_bool_option(settings.options, "aq", true);
+	aq_strength = parse_num_option<uint32_t>(settings.options, "aq_strength", 0, 0, 15);
+	vbv_frames = parse_num_option<float>(settings.options, "vbv_frames", 2.0f, 1.0f, 8.0f);
+	if (parse_bool_option(settings.options, "temporal_aq", false))
+	{
+		NV_ENC_CAPS_PARAM taq_cap{
+		        .version = NV_ENC_CAPS_PARAM_VER,
+		        .capsToQuery = NV_ENC_CAPS_SUPPORT_TEMPORAL_AQ,
+		};
+		int res = 0;
+		NVENC_CHECK(shared_state->fn.nvEncGetEncodeCaps(session_handle, encodeGUID, &taq_cap, &res));
+		enable_temporal_aq = (res == 1);
+		if (!enable_temporal_aq)
+			U_LOG_W("nvenc: temporal AQ requested, but not supported by current config");
+	}
+
 	// Bitrate control
 	config.rcParams = get_rc_params(bitrate, fps);
-	config.rcParams.enableTemporalAQ = 0;
-	config.rcParams.enableAQ = 1;
-	config.rcParams.enableNonRefP = 1;
 
 	config.gopLength = NVENC_INFINITE_GOPLENGTH;
 	config.frameIntervalP = 1;
@@ -246,9 +330,12 @@ video_encoder_nvenc::video_encoder_nvenc(
 		}
 	}
 
+	const bool enable_intra_refresh = parse_bool_option(settings.options, "intra_refresh", true);
 	const uint32_t intra_refresh_period = 100;
 	const uint32_t intra_refresh_cnt = 50;
 	auto set_intra_refresh = [&](auto & codec_config) {
+		if (!enable_intra_refresh)
+			return;
 		NV_ENC_CAPS_PARAM cap_param{
 		        .version = NV_ENC_CAPS_PARAM_VER,
 		        .capsToQuery = NV_ENC_CAPS_SUPPORT_INTRA_REFRESH,
@@ -266,6 +353,15 @@ video_encoder_nvenc::video_encoder_nvenc(
 		codec_config.intraRefreshCnt = intra_refresh_cnt;
 	};
 
+	auto set_bt709_vui = [](auto & vui) {
+		vui.videoSignalTypePresentFlag = 1;
+		vui.videoFullRangeFlag = 1;
+		vui.colourDescriptionPresentFlag = 1;
+		vui.colourPrimaries = NV_ENC_VUI_COLOR_PRIMARIES_BT709;
+		vui.transferCharacteristics = NV_ENC_VUI_TRANSFER_CHARACTERISTIC_SRGB;
+		vui.colourMatrix = NV_ENC_VUI_MATRIX_COEFFS_BT709;
+	};
+
 	switch (settings.codec)
 	{
 		case video_codec::h264:
@@ -274,7 +370,7 @@ video_encoder_nvenc::video_encoder_nvenc(
 
 			config.encodeCodecConfig.h264Config.repeatSPSPPS = 1;
 			config.encodeCodecConfig.h264Config.maxNumRefFrames = 0;
-			config.encodeCodecConfig.h264Config.h264VUIParameters.videoFullRangeFlag = 1;
+			set_bt709_vui(config.encodeCodecConfig.h264Config.h264VUIParameters);
 			config.encodeCodecConfig.h264Config.idrPeriod = NVENC_INFINITE_GOPLENGTH;
 			set_intra_refresh(config.encodeCodecConfig.h264Config);
 
@@ -284,6 +380,7 @@ video_encoder_nvenc::video_encoder_nvenc(
 			{
 				config.profileGUID = NV_ENC_HEVC_PROFILE_MAIN10_GUID;
 				check_profile_guid_supported(shared_state, session_handle, encodeGUID, config.profileGUID, "GPU doesn't support 10-bit depth with H.265 codec.");
+				config.encodeCodecConfig.hevcConfig.tier = NV_ENC_TIER_HEVC_HIGH;
 			}
 
 			config.encodeCodecConfig.hevcConfig.inputBitDepth = bitDepth;
@@ -291,7 +388,7 @@ video_encoder_nvenc::video_encoder_nvenc(
 
 			config.encodeCodecConfig.hevcConfig.repeatSPSPPS = 1;
 			config.encodeCodecConfig.hevcConfig.maxNumRefFramesInDPB = 0;
-			config.encodeCodecConfig.hevcConfig.hevcVUIParameters.videoFullRangeFlag = 1;
+			set_bt709_vui(config.encodeCodecConfig.hevcConfig.hevcVUIParameters);
 			config.encodeCodecConfig.hevcConfig.idrPeriod = NVENC_INFINITE_GOPLENGTH;
 			set_intra_refresh(config.encodeCodecConfig.hevcConfig);
 
@@ -305,6 +402,10 @@ video_encoder_nvenc::video_encoder_nvenc(
 
 			config.encodeCodecConfig.av1Config.inputBitDepth = bitDepth;
 			config.encodeCodecConfig.av1Config.outputBitDepth = bitDepth;
+			config.encodeCodecConfig.av1Config.colorRange = 1;
+			config.encodeCodecConfig.av1Config.colorPrimaries = NV_ENC_VUI_COLOR_PRIMARIES_BT709;
+			config.encodeCodecConfig.av1Config.transferCharacteristics = NV_ENC_VUI_TRANSFER_CHARACTERISTIC_SRGB;
+			config.encodeCodecConfig.av1Config.matrixCoefficients = NV_ENC_VUI_MATRIX_COEFFS_BT709;
 
 			config.encodeCodecConfig.av1Config.repeatSeqHdr = 1;
 			config.encodeCodecConfig.av1Config.maxNumRefFramesInDPB = 0;
