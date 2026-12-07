@@ -78,7 +78,12 @@ void write_value(std::ostream & json, const T & value)
 	else if constexpr (std::is_enum_v<T>)
 		json << json_string(magic_enum::enum_name(value));
 	else if constexpr (std::is_integral_v<T>)
-		json << (uint64_t)value;
+	{
+		if constexpr (std::is_signed_v<T>)
+			json << (int64_t)value;
+		else
+			json << (uint64_t)value;
+	}
 	else // floating point
 		json << value;
 }
@@ -108,10 +113,20 @@ std::optional<T> read_value(simdjson::simdjson_result<simdjson::dom::element> va
 	}
 	else if constexpr (std::is_integral_v<T>)
 	{
-		if (val.is_uint64())
-			return (T)val.get_uint64();
-		if (val.is_int64() and int64_t(val.get_int64()) >= 0)
-			return (T)val.get_int64();
+		if constexpr (std::is_signed_v<T>)
+		{
+			if (val.is_int64())
+				return (T)val.get_int64();
+			if (val.is_uint64())
+				return (T)val.get_uint64();
+		}
+		else
+		{
+			if (val.is_uint64())
+				return (T)val.get_uint64();
+			if (val.is_int64() and int64_t(val.get_int64()) >= 0)
+				return (T)val.get_int64();
+		}
 	}
 	else // floating point
 	{
@@ -432,9 +447,7 @@ float configuration::get_stream_scale() const
 
 float configuration::get_default_stream_scale() const
 {
-	if (check_feature(feature::eye_gaze))
-		return 0.3;
-	return 0.5;
+	return 0.65;
 }
 
 float configuration::get_height_offset() const

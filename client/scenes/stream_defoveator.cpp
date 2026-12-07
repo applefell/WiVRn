@@ -48,6 +48,7 @@ struct vert_pc
 	glm::vec4 post_process;
 	float brightness;
 };
+static_assert(sizeof(vert_pc) == 84 && offsetof(vert_pc, brightness) == 80);
 
 void stream_defoveator::ensure_vertices(size_t num_vertices)
 {

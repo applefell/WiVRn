@@ -280,7 +280,7 @@ void settings_video(const settings_context & ctx)
 		        .get_int = [&config] { return int(std::lround(config.resolution_scale * 100)); },
 		        .set_int = [&config](int v) { config.resolution_scale = v / 100.0; config.save(); },
 		        .v_min = 50,
-		        .v_max = config.extended_config ? 350 : 150,
+		        .v_max = config.extended_config ? 350 : 200,
 		        .fmt = "%d%%",
 		        .default_int = int(std::lround(default_config.resolution_scale * 100)),
 		        .enabled = [&ctx] { return not ctx.in_game; },
@@ -323,9 +323,7 @@ void settings_streaming(const settings_context & ctx)
 	        .ui = ui_kind::slider,
 	        .get_int = [&config] { return int(std::lround((1 - config.get_stream_scale()) * 100)); },
 	        .set_int = [&config](int v) {
-		        if (not config.extended_config)
-			        v = std::clamp(v, 30, 80);
-		        config.set_stream_scale(1 - v * 0.01);
+		        config.set_stream_scale(1 - std::clamp(v, 0, 80) * 0.01);
 		        config.save(); },
 	        .v_min = 0,
 	        .v_max = 80,
@@ -521,7 +519,7 @@ void settings_post_processing(const settings_context & ctx)
 		flag_combo("##sharpening", _("Sharpening"), _("Improve clarity of high contrast edges and counteract blur. Useful when the input resolution is low compared to the headset display."), {0, XR_COMPOSITION_LAYER_SETTINGS_NORMAL_SHARPENING_BIT_FB, XR_COMPOSITION_LAYER_SETTINGS_QUALITY_SHARPENING_BIT_FB}, &configuration::openxr_post_processing_settings::sharpening);
 	}
 
-	ui::page_header(_S("Post-processing"), _cS("page header subtitle", "OpenXR layer supersampling and sharpening."));
+	ui::page_header(_S("Post-processing"), _cS("page header subtitle", "Client shader sharpening, color adjustments, and OpenXR layer settings."));
 	render_settings(ctx, "##post_processing", list);
 }
 

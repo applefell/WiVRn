@@ -71,6 +71,21 @@ vec4 sRGB_to_linear_rgba(vec4 x)
 	        x.a);
 }
 
+float linear_to_sRGB(float x)
+{
+	if (x <= 0.0031308)
+		return 12.92 * x;
+	return 1.055 * pow(x, 1.0 / 2.4) - 0.055;
+}
+
+vec3 linear_to_sRGB_rgb(vec3 x)
+{
+	return vec3(
+	        linear_to_sRGB(x.r),
+	        linear_to_sRGB(x.g),
+	        linear_to_sRGB(x.b));
+}
+
 // 5-tap FidelityFX CAS-inspired contrast-adaptive sharpening in source texel space
 vec3 cas_sharpen(vec3 center, vec2 uv, vec2 texel, float sharpness)
 {
@@ -86,7 +101,7 @@ vec3 cas_sharpen(vec3 center, vec2 uv, vec2 texel, float sharpness)
 	vec3 amp = clamp(min(min_rgb, 1.0 - max_rgb) / max(max_rgb, vec3(1e-4)), 0.0, 1.0);
 	amp = sqrt(amp);
 
-	// Peak negative lobe weight (-0.125 at sharpness = 1.0, scaled down to avoid ringing)
+	// Peak negative lobe weight (-0.2 at sharpness = 1.0, scaled down to avoid ringing)
 	float peak = -1.0 / mix(8.0, 5.0, sharpness);
 	vec3 weight = amp * peak * sharpness;
 	vec3 rcp_weight = 1.0 / (1.0 + 4.0 * weight);
@@ -116,7 +131,7 @@ vec3 apply_color_adjust(vec3 color, float vibrance, float gamma, float contrast,
 
 	if (gamma != 1.0)
 	{
-		color = pow(color, vec3(1.0 / gamma));
+		color = mix(vec3(0.0), pow(max(color, vec3(1e-6)), vec3(1.0 / gamma)), greaterThan(color, vec3(0.0)));
 	}
 
 	return color;
@@ -136,14 +151,13 @@ void main()
 	else
 		outColor = texture(rgb[0], inUV.xy).rgba;
 
-	if (post_process.x > 0.001)
-	{
-		vec2 texel = 1.0 / vec2(rgb_rect.zw);
-		outColor.rgb = cas_sharpen(outColor.rgb, inUV.xy, texel, post_process.x);
-	}
-
 	if (alpha == 0)
 	{
+		if (post_process.x > 0.001)
+		{
+			vec2 texel = 1.0 / vec2(rgb_rect.zw);
+			outColor.rgb = cas_sharpen(outColor.rgb, inUV.xy, texel, post_process.x);
+		}
 		outColor.rgb = apply_color_adjust(outColor.rgb, post_process.y, post_process.z, post_process.w, brightness);
 		if (do_srgb)
 			outColor = sRGB_to_linear_rgba(outColor);
@@ -155,7 +169,18 @@ void main()
 	}
 	else
 	{
+		// When alpha == 1, rgb[0] is sRGB-encoded premultiplied linear RGB:
+		// convert to linear before unpremultiplying, then apply post-processing in sRGB.
+		if (do_srgb)
+			outColor = sRGB_to_linear_rgba(outColor);
 		outColor.rgb /= outColor.a;
+		if (do_srgb)
+			outColor.rgb = linear_to_sRGB_rgb(clamp(outColor.rgb, 0.0, 1.0));
+		if (post_process.x > 0.001)
+		{
+			vec2 texel = 1.0 / vec2(rgb_rect.zw);
+			outColor.rgb = mix(outColor.rgb, cas_sharpen(outColor.rgb, inUV.xy, texel, post_process.x), outColor.a);
+		}
 		outColor.rgb = apply_color_adjust(outColor.rgb, post_process.y, post_process.z, post_process.w, brightness);
 		if (do_srgb)
 			outColor = sRGB_to_linear_rgba(outColor);
