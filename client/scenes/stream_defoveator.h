@@ -83,12 +83,22 @@ public:
 
 	void reset_pipelines();
 
+	struct post_process_params
+	{
+		float sharpening = 0.0f;
+		float vibrance = 0.0f;
+		float gamma = 1.0f;
+		float contrast = 1.0f;
+		float brightness = 0.0f;
+	};
+
 	void defoveate(
 	        vk::raii::CommandBuffer & command_buffer,
 	        const std::array<wivrn::to_headset::foveation_parameter, 2> & foveation,
 	        const std::array<input, 2> & inputs,
 	        std::array<float, 4> scale,
 	        std::array<float, 4> bias,
+	        const post_process_params & post_process,
 	        int destination);
 
 	static XrExtent2Di defoveated_size(const wivrn::to_headset::foveation_parameter &);

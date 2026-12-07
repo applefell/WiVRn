@@ -112,6 +112,13 @@ public:
 	};
 	openxr_post_processing_settings openxr_post_processing{};
 
+	// Client shader post-processing (reprojection.glsl)
+	int pp_sharpening = 0;  // 0..100 (%)
+	int pp_vibrance = 0;    // -50..100 (%)
+	int pp_gamma = 100;     // 70..150 (%) -> 0.70..1.50
+	int pp_contrast = 100;  // 50..150 (%) -> 0.50..1.50
+	int pp_brightness = 0;  // -20..20 (%) -> -0.20..0.20
+
 	std::string virtual_keyboard_layout = "QWERTY";
 
 	std::string environment_model = "assets://ground.glb";

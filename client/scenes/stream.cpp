@@ -1078,11 +1078,21 @@ void scenes::stream::render(const XrFrameState & frame_state)
 		const float scale = std::lerp(1, constants::stream::dimming_scale, x);
 		const float bias = std::lerp(0, constants::stream::dimming_bias, x);
 
+		const auto & cfg = application::get_config();
+		const stream_defoveator::post_process_params pp{
+		        .sharpening = cfg.pp_sharpening / 100.0f,
+		        .vibrance = cfg.pp_vibrance / 100.0f,
+		        .gamma = cfg.pp_gamma / 100.0f,
+		        .contrast = cfg.pp_contrast / 100.0f,
+		        .brightness = cfg.pp_brightness / 100.0f,
+		};
+
 		defoveator->defoveate(command_buffer,
 		                      foveation,
 		                      images,
 		                      {scale, scale, scale, 1.},
 		                      {bias, bias, bias, 0.},
+		                      pp,
 		                      image_index);
 
 #if WIVRN_USE_V4L2

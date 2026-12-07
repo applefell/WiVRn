@@ -352,6 +352,11 @@ const std::vector<config_field> & configuration::config_fields()
 	        scalar("height_offset_standing", &configuration::height_offset_standing),
 	        scalar("height_offset_seated", &configuration::height_offset_seated),
 	        scalar("default_posture", &configuration::default_posture),
+	        scalar("pp_sharpening", &configuration::pp_sharpening),
+	        scalar("pp_vibrance", &configuration::pp_vibrance),
+	        scalar("pp_gamma", &configuration::pp_gamma),
+	        scalar("pp_contrast", &configuration::pp_contrast),
+	        scalar("pp_brightness", &configuration::pp_brightness),
 	};
 	return fields;
 }

@@ -457,6 +457,29 @@ void settings_post_processing(const settings_context & ctx)
 	auto & default_config = ctx.default_config;
 	std::vector<setting> list;
 
+	auto pp_slider = [&](const char * id, std::string label, std::string desc, int v_min, int v_max, std::string fmt, int configuration::* member) {
+		list.push_back({
+		        .id = id,
+		        .label = std::move(label),
+		        .description = std::move(desc),
+		        .ui = ui_kind::slider,
+		        .get_int = [&config, member] { return config.*member; },
+		        .set_int = [&config, member](int v) {
+			        config.*member = v;
+			        config.save(); },
+		        .v_min = v_min,
+		        .v_max = v_max,
+		        .fmt = std::move(fmt),
+		        .default_int = default_config.*member,
+		});
+	};
+
+	pp_slider("##pp_sharpening", _("CAS sharpening"), _("Contrast-adaptive sharpening applied in the client shader to recover detail after compression."), 0, 100, "%d%%", &configuration::pp_sharpening);
+	pp_slider("##pp_vibrance", _("Color vibrance"), _("Boosts color richness for muted tones without oversaturating vivid colors."), -50, 100, "%d%%", &configuration::pp_vibrance);
+	pp_slider("##pp_gamma", _("Gamma"), _("Adjusts midtone brightness curve."), 70, 150, "%d%%", &configuration::pp_gamma);
+	pp_slider("##pp_contrast", _("Contrast"), _("Adjusts tonal separation between highlights and shadows."), 50, 150, "%d%%", &configuration::pp_contrast);
+	pp_slider("##pp_brightness", _("Brightness"), _("Shifts overall black and white level."), -20, 20, "%d%%", &configuration::pp_brightness);
+
 	if (application::get_openxr_post_processing_supported())
 	{
 		auto flag_name = [](XrCompositionLayerSettingsFlagsFB f) -> std::string {

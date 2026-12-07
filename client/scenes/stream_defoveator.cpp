@@ -45,6 +45,8 @@ struct vert_pc
 	glm::ivec4 a_rect;
 	std::array<float, 4> scale;
 	std::array<float, 4> bias;
+	glm::vec4 post_process;
+	float brightness;
 };
 
 void stream_defoveator::ensure_vertices(size_t num_vertices)
@@ -306,6 +308,7 @@ void stream_defoveator::defoveate(vk::raii::CommandBuffer & command_buffer,
                                   const std::array<input, 2> & inputs,
                                   std::array<float, 4> scale,
                                   std::array<float, 4> bias,
+                                  const post_process_params & post_process,
                                   int destination)
 {
 	if (destination < 0 || destination >= (int)output_images.size())
@@ -428,6 +431,13 @@ void stream_defoveator::defoveate(vk::raii::CommandBuffer & command_buffer,
 		                             input.rect_a.extent.height),
 		        .scale = scale,
 		        .bias = bias,
+		        .post_process = {
+		                post_process.sharpening,
+		                post_process.vibrance,
+		                post_process.gamma,
+		                post_process.contrast,
+		        },
+		        .brightness = post_process.brightness,
 		};
 
 		device.updateDescriptorSets(descriptor_writes, {});

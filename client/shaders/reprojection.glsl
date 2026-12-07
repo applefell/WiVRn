@@ -24,6 +24,8 @@ layout(push_constant) uniform pc
 	ivec4 a_rect;
 	vec4 scale;
 	vec4 bias;
+	vec4 post_process; // x: sharpening, y: vibrance, z: gamma, w: contrast
+	float brightness;
 };
 
 #ifdef VERT_SHADER
@@ -69,6 +71,57 @@ vec4 sRGB_to_linear_rgba(vec4 x)
 	        x.a);
 }
 
+// 5-tap FidelityFX CAS-inspired contrast-adaptive sharpening in source texel space
+vec3 cas_sharpen(vec3 center, vec2 uv, vec2 texel, float sharpness)
+{
+	vec3 n = texture(rgb[0], uv + vec2(0.0, -texel.y)).rgb;
+	vec3 s = texture(rgb[0], uv + vec2(0.0, texel.y)).rgb;
+	vec3 e = texture(rgb[0], uv + vec2(texel.x, 0.0)).rgb;
+	vec3 w = texture(rgb[0], uv + vec2(-texel.x, 0.0)).rgb;
+
+	vec3 min_rgb = min(center, min(min(n, s), min(e, w)));
+	vec3 max_rgb = max(center, max(max(n, s), max(e, w)));
+
+	// Soft local contrast weight: limits sharpening on flat gradients & clipped edges
+	vec3 amp = clamp(min(min_rgb, 1.0 - max_rgb) / max(max_rgb, vec3(1e-4)), 0.0, 1.0);
+	amp = sqrt(amp);
+
+	// Peak negative lobe weight (-0.125 at sharpness = 1.0, scaled down to avoid ringing)
+	float peak = -1.0 / mix(8.0, 5.0, sharpness);
+	vec3 weight = amp * peak * sharpness;
+	vec3 rcp_weight = 1.0 / (1.0 + 4.0 * weight);
+
+	vec3 result = (center + (n + s + e + w) * weight) * rcp_weight;
+	return clamp(result, 0.0, 1.0);
+}
+
+vec3 apply_color_adjust(vec3 color, float vibrance, float gamma, float contrast, float bright)
+{
+	if (vibrance != 0.0)
+	{
+		float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+		float max_c = max(color.r, max(color.g, color.b));
+		float min_c = min(color.r, min(color.g, color.b));
+		float sat = max_c - min_c;
+		float amt = vibrance >= 0.0 ? vibrance * (1.0 - sat) : vibrance;
+		color = mix(vec3(luma), color, 1.0 + amt);
+	}
+
+	if (contrast != 1.0 || bright != 0.0)
+	{
+		color = (color - 0.5) * contrast + 0.5 + bright;
+	}
+
+	color = clamp(color, 0.0, 1.0);
+
+	if (gamma != 1.0)
+	{
+		color = pow(color, vec3(1.0 / gamma));
+	}
+
+	return color;
+}
+
 void main()
 {
 	if (alpha == 1)
@@ -83,13 +136,17 @@ void main()
 	else
 		outColor = texture(rgb[0], inUV.xy).rgba;
 
-	if (do_srgb)
+	if (post_process.x > 0.001)
 	{
-		outColor = sRGB_to_linear_rgba(outColor);
+		vec2 texel = 1.0 / vec2(rgb_rect.zw);
+		outColor.rgb = cas_sharpen(outColor.rgb, inUV.xy, texel, post_process.x);
 	}
 
 	if (alpha == 0)
 	{
+		outColor.rgb = apply_color_adjust(outColor.rgb, post_process.y, post_process.z, post_process.w, brightness);
+		if (do_srgb)
+			outColor = sRGB_to_linear_rgba(outColor);
 		outColor = outColor * scale + bias;
 	}
 	else if (outColor.a < 0.02)
@@ -99,6 +156,9 @@ void main()
 	else
 	{
 		outColor.rgb /= outColor.a;
+		outColor.rgb = apply_color_adjust(outColor.rgb, post_process.y, post_process.z, post_process.w, brightness);
+		if (do_srgb)
+			outColor = sRGB_to_linear_rgba(outColor);
 		outColor = outColor * scale + bias;
 		outColor.rgb *= outColor.a;
 	}
