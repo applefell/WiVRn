@@ -66,7 +66,7 @@ private:
 	bool enable_temporal_aq = false;
 	float vbv_frames = 2.0f;
 
-	NV_ENC_RC_PARAMS get_rc_params(uint64_t bitrate, float framerate);
+	void apply_rc_params(NV_ENC_RC_PARAMS & rc, uint64_t bitrate, float framerate) const;
 	void set_init_params_fps(float framerate);
 
 public:

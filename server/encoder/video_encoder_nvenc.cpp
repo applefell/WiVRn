@@ -35,8 +35,10 @@ bool operator==(const GUID & l, const GUID & r)
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <stdexcept>
 #include <string_view>
+#include <type_traits>
 
 #define NVENC_CHECK_NOENCODER(x)                                          \
 	do                                                                \
@@ -179,7 +181,13 @@ static bool parse_bool_option(const std::map<std::string, std::string> & options
 	auto it = options.find(key);
 	if (it == options.end())
 		return fallback;
-	return it->second == "1" || it->second == "true" || it->second == "on";
+	const std::string_view v = it->second;
+	if (v == "1" || v == "true" || v == "on")
+		return true;
+	if (v == "0" || v == "false" || v == "off")
+		return false;
+	U_LOG_W("nvenc: unknown boolean '%s' for option '%s'", it->second.c_str(), key);
+	return fallback;
 }
 
 template <typename T>
@@ -193,25 +201,34 @@ static T parse_num_option(const std::map<std::string, std::string> & options, co
 	const auto * end = begin + it->second.size();
 	auto [ptr, ec] = std::from_chars(begin, end, val);
 	if (ec == std::errc() && ptr == end)
+	{
+		if constexpr (std::is_floating_point_v<T>)
+		{
+			if (!std::isfinite(val))
+			{
+				U_LOG_W("nvenc: non-finite value '%s' for option '%s'", it->second.c_str(), key);
+				return fallback;
+			}
+		}
 		return std::clamp(val, min_val, max_val);
+	}
 	U_LOG_W("nvenc: invalid value '%s' for option '%s'", it->second.c_str(), key);
 	return fallback;
 }
 
-NV_ENC_RC_PARAMS video_encoder_nvenc::get_rc_params(uint64_t bitrate, float framerate)
+void video_encoder_nvenc::apply_rc_params(NV_ENC_RC_PARAMS & rc, uint64_t bitrate, float framerate) const
 {
-	return {
-	        .rateControlMode = NV_ENC_PARAMS_RC_CBR,
-	        .averageBitRate = static_cast<uint32_t>(bitrate),
-	        .vbvBufferSize = static_cast<uint32_t>(bitrate / framerate * vbv_frames),
-	        .vbvInitialDelay = static_cast<uint32_t>(bitrate / framerate),
-	        .enableAQ = enable_aq ? 1u : 0u,
-	        .enableLookahead = 0,
-	        .enableTemporalAQ = enable_temporal_aq ? 1u : 0u,
-	        .enableNonRefP = 1,
-	        .aqStrength = aq_strength,
-	        .lowDelayKeyFrameScale = 1,
-	        .multiPass = multi_pass};
+	rc.rateControlMode = NV_ENC_PARAMS_RC_CBR;
+	rc.averageBitRate = static_cast<uint32_t>(bitrate);
+	rc.vbvBufferSize = static_cast<uint32_t>(bitrate / framerate * vbv_frames);
+	rc.vbvInitialDelay = static_cast<uint32_t>(bitrate / framerate);
+	rc.enableAQ = enable_aq ? 1u : 0u;
+	rc.enableLookahead = 0;
+	rc.enableTemporalAQ = enable_temporal_aq ? 1u : 0u;
+	rc.enableNonRefP = 1;
+	rc.aqStrength = aq_strength;
+	rc.lowDelayKeyFrameScale = 1;
+	rc.multiPass = multi_pass;
 }
 
 void video_encoder_nvenc::set_init_params_fps(float framerate)
@@ -303,7 +320,7 @@ video_encoder_nvenc::video_encoder_nvenc(
 	}
 
 	// Bitrate control
-	config.rcParams = get_rc_params(bitrate, fps);
+	apply_rc_params(config.rcParams, bitrate, fps);
 
 	config.gopLength = NVENC_INFINITE_GOPLENGTH;
 	config.frameIntervalP = 1;
@@ -380,9 +397,9 @@ video_encoder_nvenc::video_encoder_nvenc(
 			{
 				config.profileGUID = NV_ENC_HEVC_PROFILE_MAIN10_GUID;
 				check_profile_guid_supported(shared_state, session_handle, encodeGUID, config.profileGUID, "GPU doesn't support 10-bit depth with H.265 codec.");
-				config.encodeCodecConfig.hevcConfig.tier = NV_ENC_TIER_HEVC_HIGH;
 			}
 
+			config.encodeCodecConfig.hevcConfig.tier = NV_ENC_TIER_HEVC_HIGH;
 			config.encodeCodecConfig.hevcConfig.inputBitDepth = bitDepth;
 			config.encodeCodecConfig.hevcConfig.outputBitDepth = bitDepth;
 
@@ -618,7 +635,7 @@ std::optional<video_encoder::data> video_encoder_nvenc::encode(uint8_t slot, uin
 		else
 			new_bitrate = bitrate;
 
-		config.rcParams = get_rc_params(new_bitrate, new_framerate);
+		apply_rc_params(config.rcParams, new_bitrate, new_framerate);
 		set_init_params_fps(new_framerate);
 
 		NV_ENC_RECONFIGURE_PARAMS reconfig_params{
@@ -639,7 +656,7 @@ std::optional<video_encoder::data> video_encoder_nvenc::encode(uint8_t slot, uin
 		catch (const std::exception & e)
 		{
 			U_LOG_E("nvenc: reconfiguring failed.");
-			config.rcParams = get_rc_params(bitrate, fps);
+			apply_rc_params(config.rcParams, bitrate, fps);
 			set_init_params_fps(fps);
 		}
 	}
