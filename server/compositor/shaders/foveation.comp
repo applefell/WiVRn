@@ -114,19 +114,40 @@ void main()
 
 	uint xmin = ubo.x[MAX_DIM * iz + ix];
 	uint xmax = ubo.x[MAX_DIM * iz + ix + 1];
-
-	uint xstep = (xmax - xmin + MAX_SAMPLES - 1) / MAX_SAMPLES;
-	uint ystep = (ymax - ymin + MAX_SAMPLES - 1) / MAX_SAMPLES;
+	if (xmin > xmax)
+	{
+		uint tmp = xmin;
+		xmin = xmax;
+		xmax = tmp;
+	}
 
 	vec4 colour = vec4(0);
-	uint count = 0;
-	for (uint y = ymin ; y < ymax; y += ystep) {
-		for (uint x = xmin ; x < xmax; x += xstep) {
-			colour += texelFetch(source[iz], ivec2(x, y), 0);
-			++count;
-		}
+	uint dx = xmax - xmin;
+	uint dy = ymax - ymin;
+	if (dx <= 1 && dy <= 1)
+	{
+		colour = texelFetch(source[iz], ivec2(xmin, ymin), 0);
 	}
-	colour /= max(count, 1);
+	else
+	{
+		dx = max(dx, 1u);
+		dy = max(dy, 1u);
+		vec2 inv_size = 1.0 / vec2(textureSize(source[iz], 0));
+		uint nx = clamp((dx + 1u) / 2u, 1u, MAX_SAMPLES);
+		uint ny = clamp((dy + 1u) / 2u, 1u, MAX_SAMPLES);
+		float step_x = float(dx) / float(nx);
+		float step_y = float(dy) / float(ny);
+		for (uint sy = 0; sy < ny; ++sy)
+		{
+			float y = float(ymin) + (float(sy) + 0.5) * step_y;
+			for (uint sx = 0; sx < nx; ++sx)
+			{
+				float x = float(xmin) + (float(sx) + 0.5) * step_x;
+				colour += textureLod(source[iz], vec2(x, y) * inv_size, 0.0);
+			}
+		}
+		colour /= float(nx * ny);
+	}
 	colour.xyz = rgb_to_ycbcr(from_linear_to_srgb(colour.rgb));
 
 	imageStore(luma, ivec3(ix, iy, iz), vec4(colour.x));

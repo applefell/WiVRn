@@ -44,7 +44,7 @@ pacer::pacer(uint64_t frame_duration) :
                 .min = 0,
                 .max = 20,
         },
-        frame_times(5000),
+        frame_times(900),
         frame_times_compute(frame_times),
         worker([this](std::stop_token t) {
 	        std::vector<XrDuration> samples;
@@ -53,7 +53,10 @@ pacer::pacer(uint64_t frame_duration) :
 		        samples.clear();
 		        {
 			        std::unique_lock lock(compute_mutex);
-			        compute_cv.wait(lock);
+			        compute_cv.wait(lock, [this, &t] { return has_work or t.stop_requested(); });
+			        if (t.stop_requested() and not has_work)
+				        break;
+			        has_work = false;
 			        for (const auto & time: frame_times_compute)
 			        {
 				        if (time.decoded > time.present)
@@ -127,7 +130,7 @@ void pacer::predict(
 
 void pacer::on_feedback(const wivrn::from_headset::feedback & feedback, const clock_offset & offset)
 {
-	if (feedback.times_displayed > 1 or not feedback.blitted)
+	if (feedback.times_displayed > 1 or not feedback.received_from_decoder)
 		return;
 
 	std::lock_guard lock(mutex);
@@ -144,14 +147,20 @@ void pacer::on_feedback(const wivrn::from_headset::feedback & feedback, const cl
 	}
 	times.decoded = std::max(times.decoded, offset.from_headset(feedback.received_from_decoder));
 
+	if (feedback.stream_index == 0 and feedback.frame_index % 30 == 0 and feedback.frame_index != last_swapped_frame_id)
+	{
+		last_swapped_frame_id = feedback.frame_index;
+		std::unique_lock lock(compute_mutex);
+		frame_times_compute = frame_times;
+		has_work = true;
+		compute_cv.notify_all();
+	}
+
+	if (not feedback.blitted)
+		return;
+
 	if (feedback.stream_index == 0)
 	{
-		if (feedback.frame_index % 100 == 0)
-		{
-			std::unique_lock lock(compute_mutex);
-			std::swap(frame_times, frame_times_compute);
-			compute_cv.notify_all();
-		}
 		// adjust phase
 		auto d = (frame_duration_ns / 2 + offset.from_headset(feedback.blitted) - last_ns) % frame_duration_ns;
 		if (d < 0)
@@ -208,5 +217,10 @@ void pacer::reset()
 {
 	std::lock_guard lock(mutex);
 	std::ranges::fill(frame_times, frame_time{});
+	last_swapped_frame_id = -1;
+	safe_present_to_decoded_ns = 5'000'000;
+	std::lock_guard compute_lock(compute_mutex);
+	std::ranges::fill(frame_times_compute, frame_time{});
+	has_work = false;
 }
 } // namespace wivrn
